@@ -26,6 +26,7 @@
 #include "property-preflight.h"
 
 double mpris_volume_to_airplay_volume(double sp);
+gint64 property_preflight_mpris_estimate_position_microseconds(void);
 
 G_BEGIN_DECLS
 

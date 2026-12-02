@@ -26,6 +26,10 @@ typedef struct {
 #include "metadata/core.h"
 #include "metadata/pc_queue.h"
 
+#ifdef CONFIG_MPRIS_INTERFACE
+#include "dbus/property-preflight/property-preflight-mpris.h"
+#endif
+
 #include "mqtt.h"
 #include <mosquitto.h>
 // this is for receiving metadata
@@ -87,6 +91,7 @@ void on_message(__attribute__((unused)) struct mosquitto *mosq,
       {"volumedown", rcsc_volume_down},
       {"volumeup", rcsc_volume_up},
       {"disconnect", rcsc_disconnect},
+      {"setvolume", rcsc_set_volume},
 
 // these are only implemented in the DACP client, not in AirPlay 2
 #ifdef CONFIG_DACP_CLIENT
@@ -110,6 +115,20 @@ void on_message(__attribute__((unused)) struct mosquitto *mosq,
   }
   // send command
   switch (commands[it].command) {
+  case rcsc_set_volume: {
+    // payload is "setvolume <volume>", where <volume> is a percentage from 0 to 100.
+    // 0 is mute and 1 to 100 map linearly onto the AirPlay volume range of -30 to 0 dB.
+    char *volume_string = payload + strlen(commands[it].name);
+    char *end;
+    double volume = strtod(volume_string, &end);
+    if ((end == volume_string) || (volume < 0.0) || (volume > 100.0)) {
+      warn("[MQTT]: setvolume command needs a volume from 0 to 100, not \"%s\" -- ignoring.",
+           volume_string);
+    } else {
+      debug(2, "[MQTT]: Setting the volume to %.0f%%.", volume);
+      remote_set_integer_percent_volume((int)(volume + 0.5));
+    }
+  } break;
 #ifdef CONFIG_DACP_CLIENT
   case rcsc_queue_next: {
     // payload is "queue_next <track_id>", where <track_id> is the hex track_id
@@ -215,6 +234,9 @@ void send_autodiscovery_messages(struct mosquitto *mosq) {
                            "volume",
                            "active",
                            "playing",
+                           "playback_status",
+                           "duration",
+                           "position",
                            NULL};
 
   const char *sensor_names[] = {"Artist",
@@ -233,7 +255,10 @@ void send_autodiscovery_messages(struct mosquitto *mosq) {
                                 "Server IP",
                                 "Volume",
                                 "Active Session",
-                                "Playing"};
+                                "Playing",
+                                "Playback Status",
+                                "Duration",
+                                "Position"};
 
   const char *icons[] = {
       "mdi:account-music",            // artist
@@ -252,13 +277,18 @@ void send_autodiscovery_messages(struct mosquitto *mosq) {
       "mdi:ip-network",               // server IP
       "mdi:volume-high",              // volume
       "mdi:play-box-multiple",        // active
-      "mdi:play-box-multiple-outline" // playing
+      "mdi:play-box-multiple-outline", // playing
+      "mdi:play-pause",                // playback status
+      "mdi:timer-outline",             // duration
+      "mdi:timer-play-outline"         // position
   };
 
   for (int i = 0; sensors[i] != NULL; i++) {
     bool is_binary_sensor =
         (strcmp(sensors[i], "active") == 0 || strcmp(sensors[i], "playing") == 0);
     bool is_volume_sensor = strcmp(sensors[i], "volume") == 0;
+    bool is_time_sensor =
+        (strcmp(sensors[i], "duration") == 0 || strcmp(sensors[i], "position") == 0);
 
     const char *entity_type = is_binary_sensor ? "binary_sensor" : "sensor";
 
@@ -279,7 +309,7 @@ void send_autodiscovery_messages(struct mosquitto *mosq) {
         // Home Assistant 2026.4 will remove support for `object_id`,
         // so we add both for backward compatibility.
         "\"default_entity_id\": \"%s.%s\","
-        "%s%s%s"
+        "%s%s%s%s"
         "}",
         sensor_names[i],               // name
         config.mqtt_topic, sensors[i], // state_topic
@@ -293,6 +323,7 @@ void send_autodiscovery_messages(struct mosquitto *mosq) {
               "find='^(.+?),', index=0, ignorecase=False) | float / 30 + 1) * 100) | round(0) }}\","
               "\"unit_of_measurement\": \"%\","
             : "",
+        is_time_sensor ? "\"device_class\": \"duration\",\"unit_of_measurement\": \"s\"," : "",
         device_payload);
 
     mosquitto_publish(mosq, NULL, topic, strlen(payload), payload, 0, true);
@@ -327,6 +358,16 @@ void mqtt_publish(char *topic, char *data_in, uint32_t length_in) {
       break;
     }
   }
+}
+
+// publish the play position in seconds, estimated as for the MPRIS Position property
+static void mqtt_publish_position(void) {
+#ifdef CONFIG_MPRIS_INTERFACE
+  char position[32];
+  int r = snprintf(position, sizeof(position), "%.1f",
+                   property_preflight_mpris_estimate_position_microseconds() / 1000000.0);
+  mqtt_publish("position", position, r);
+#endif
 }
 
 // handler for incoming metadata
@@ -369,6 +410,16 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
         break;
       case 'minm':
         mqtt_publish("title", data, length);
+        break;
+      case 'astm':
+        // song time, a 32-bit big-endian number of milliseconds, published in seconds
+        if (length == sizeof(uint32_t)) {
+          uint32_t song_time_ms;
+          memcpy(&song_time_ms, data, sizeof(uint32_t));
+          char duration[16];
+          r = snprintf(duration, sizeof(duration), "%.3f", ntohl(song_time_ms) / 1000.0);
+          mqtt_publish("duration", duration, r);
+        }
         break;
       case 'mper':
         // publish the raw persistent-id bytes as hex, in the order received --
@@ -422,10 +473,25 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
       case 'pbeg':
         mqtt_publish("playing", "1", 1);
         mqtt_publish("play_start", data, length);
+        mqtt_publish("playback_status", "playing", strlen("playing"));
+        mqtt_publish_position();
         break;
       case 'pend':
         mqtt_publish("playing", "0", 1);
         mqtt_publish("play_end", data, length);
+        mqtt_publish("playback_status", "stopped", strlen("stopped"));
+        break;
+      case 'pres':
+        mqtt_publish("playback_status", "playing", strlen("playing"));
+        mqtt_publish_position();
+        break;
+      case 'paus':
+        mqtt_publish("playback_status", "paused", strlen("paused"));
+        mqtt_publish_position();
+        break;
+      case 'mden': // the end of a metadata sequence, e.g. new "now playing" information
+      case 'prgr': // classic AirPlay progress information
+        mqtt_publish_position();
         break;
       case 'pfls':
         mqtt_publish("play_flush", data, length);

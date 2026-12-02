@@ -52,6 +52,12 @@ mqtt =
 //	enable_remote = "no"; // Whether to remote control via MQTT. RC is available under `topic`/remote.
 };
 ```
+
+### Remote Control
+
+With `enable_remote = "yes"`, commands published to `topic`/remote are passed to the audio source: `command`, `beginff`, `beginrew`, `nextitem`, `previtem`, `pause`, `playpause`, `play`, `stop`, `shuffle_songs`, `volumedown`, `volumeup` and `disconnect` (plus `playresume`, `mutetoggle` and `queue_next <track_id>` when the source supports DACP).
+
+`setvolume <0-100>` sets the volume to a percentage, e.g. `setvolume 40`. `0` is mute; `1` to `100` map linearly onto the AirPlay volume range of -30 dB to 0 dB, the same scale as the `airplay_volume` in the `volume` topic.
 **Important:** Either `publish_raw`, `publish_parsed`, or `publish_cover` need to be set in the MQTT configuration. Otherwise, no messages will be published.
 
 ## Overall Active States
@@ -136,6 +142,9 @@ The MQTT service can parse the above raw messages into a subset of human-readabl
 * `server_ip` -- IP address of Shairport Sync that the client is connected to
 * `songalbum` --
 * `title` -- text of song title
+* `duration` -- length of the current song in seconds, e.g. `236.513`
+* `playback_status` -- `playing`, `paused` or `stopped`, published when play starts, pauses, resumes or ends
+* `position` -- play position in seconds, e.g. `42.7`. Published when play starts, pauses or resumes, and when new "now playing" or progress information arrives, e.g. for a new song or after a seek; in between, subscribers can count it on from the time the message was received while the `playback_status` is `playing`. Requires Shairport Sync to be built with the MPRIS interface (`--with-mpris-interface`).
 * `volume` -- The volume is sent as a string -- "airplay_volume,volume,lowest_volume,highest_volume", where "volume", "lowest_volume" and "highest_volume" are given in dB. (see above)
 
 Additionally, empty messages (`--`) at the following topics are published.

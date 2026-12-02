@@ -371,6 +371,11 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
                         // We assume that play occurred continuously from then until now,
                         // so we need to include the time between then and the now in the elapsed
                         // time
+                        // But play can't have been continuous from before it last started or
+                        // resumed -- e.g. restarting a track sends an elapsed time of zero with the
+                        // timestamp from when the track first started.
+                        if (info_timestamp < conn->ap2_play_start_time)
+                          info_timestamp = conn->ap2_play_start_time;
                         elapsedTime = reception_time - info_timestamp; // could be negative
                       }
                       // look for the elapsed time on the current track at this time
@@ -397,6 +402,10 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
                     }
 #ifdef CONFIG_METADATA_PIPE
                     send_metadata_to_pipe_queue('ssnc', 'mden', NULL, 0, NULL, 0);
+#endif
+#ifdef CONFIG_MQTT
+                    // sent after the elapsed time is stored, so MQTT can publish the new position
+                    send_metadata_to_mqtt_queue('ssnc', 'mden', NULL, 0, NULL, 0);
 #endif
                   }
 

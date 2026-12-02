@@ -491,6 +491,7 @@ typedef struct {
 
   int ap2_rate;         // protect with flush mutex, 0 means don't play, 1 means play
   int ap2_play_enabled; // protect with flush mutex
+  uint64_t ap2_play_start_time; // local time play last started or resumed, 0 if never
 
 
   ap2_pairing ap2_pairing_context;

@@ -169,7 +169,7 @@ property_preflight_mpris_media_player2_player_validate_property(const gchar *pro
  *
  * ------------------------------------------------------------------------ */
 
-static gint64 property_preflight_mpris_estimate_position_microseconds(void) {
+gint64 property_preflight_mpris_estimate_position_microseconds(void) {
 
   static gint64 position = 0;
   pthread_rwlock_rdlock(&principal_conn_lock); // don't let the principal_conn be changed

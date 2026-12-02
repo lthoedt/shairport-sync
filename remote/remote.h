@@ -29,6 +29,7 @@ typedef enum {
   rcsc_not_a_command,
   rcsc_command,
   rcsc_disconnect,
+  rcsc_set_volume, // has a 0-100 percentage argument, handled in mqtt.c
 
 // these are only implemented in the DACP client, not in AirPlay 2
 #ifdef CONFIG_DACP_CLIENT
